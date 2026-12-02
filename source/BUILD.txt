@@ -1,0 +1,63 @@
+Build Makyou Toususen launcher for Windows x64
+
+Install CMake 3.24 or newer and Visual Studio 2022 with Desktop Development
+with C++. Obtain these dependencies in separate folders.
+
+SDL 3.2.30 Visual C++ x64 development package
+https://github.com/libsdl-org/SDL/releases/tag/release-3.2.30
+
+Dear ImGui ec37f4e13682894ce2d93e80ca13281e2b5d2e50
+https://github.com/ocornut/imgui/tree/ec37f4e13682894ce2d93e80ca13281e2b5d2e50
+
+GekkoNet 0bdc10fcae0ba7224ff288af0aef778d382e31ed
+https://github.com/HeatXD/GekkoNet/tree/0bdc10fcae0ba7224ff288af0aef778d382e31ed
+
+Genesis Plus GX headers 51348f65738b0c75f4b8b4488fbc67645e3769af
+https://github.com/libretro/Genesis-Plus-GX/tree/51348f65738b0c75f4b8b4488fbc67645e3769af
+
+From the package root, point CMake at each dependency root.
+
+cmake -S source -B build -G "Visual Studio 17 2022" -A x64 -DMAKYOU_SDL="<SDL root>" -DMAKYOU_IMGUI="<ImGui root>" -DMAKYOU_GEKKO="<GekkoNet root>" -DMAKYOU_GENESIS="<Genesis Plus GX root>"
+cmake --build build --config Release
+
+Copy the two Release executables alongside the packaged SDL3.dll,
+gamecontrollerdb.txt, and genesis_plus_gx_libretro.dll.
+
+The packaged Genesis Plus GX DLL is built from the source in
+Genesis Plus GX source.zip in the package root. It uses the upstream
+libretro core with a local addition to preserve same-process snapshots of
+the 68000, video viewport, audio resampler, and Team Player handshake.
+It also exposes the original scrolling background plane and the indexed
+fighter sprite for the palette preview. The launcher samples pose frames
+from a separate snapshot of the loaded cartridge. Per-player replacements
+follow the game's A, B, or C selection and are applied during rendering.
+The base revision is listed above. core-build/rollback.patch shows the
+changes. The Genesis Plus GX GUI project's frame-boundary snapshot design
+helped identify which state was missing.
+https://github.com/birdybro/Genesis-Plus-GX-GUI/blob/master/docs/FINAL_TEST_REPORT.md
+
+Extract that source archive and use the Genesis-Plus-GX-master directory as
+GENESIS_SOURCE below. Build the core with the bundled Windows build recipe.
+
+cmake -S source/core-build -B core-build -G "Visual Studio 17 2022" -A x64 -DGENESIS_SOURCE="<extracted core source>"
+cmake --build core-build --config Release
+
+The packaged DLL SHA-256 is
+c95c231c2db97a4d286ac833aae4bd95fe637c9c18dbfaad7d1998c8f8a8023d.
+
+The controller database is SDL_GameControllerDB revision
+e0e7f132d331019eea12ca1a9c4172f15de2fc22.
+https://github.com/mdqinc/SDL_GameControllerDB/tree/e0e7f132d331019eea12ca1a9c4172f15de2fc22
+
+Autopunch rendezvous protocol reference
+https://github.com/delthas/autopunch/tree/db0b962a8bed74179997e755e851f99e885a10d1
+
+Launcher artwork
+
+The launcher animates the menu background from the user's validated ROM.
+The built-in ImageGen tool created its startup and fallback illustration,
+assets/wandering-spirit.bmp. Keep the assets directory beside the launcher.
+
+Generation prompt
+
+Use case: stylized-concept. Create one ultrawide 3:1 original desktop-game launcher banner. An ethereal wandering spirit shaped from pale cyan and lilac fire floats over old shrine steps on the right. It is a supernatural wisp with a slightly hood-like suggestion formed by smoke, no human face, no recognizable characters, no mascot smile. Long vapor ribbons trail around the spirit, with very few turquoise motes. A distant unlit torii and weathered stone soften into mist. Ink wash mixed with a sophisticated 1990s arcade screenprint, textured but controlled, very dark midnight indigo, black violet, bioluminescent electric cyan, small pale silver highlights. Use naturally deep left-to-right contrast: left 48% almost black and quiet for large live interface text, main spirit framed in the right third and kept within the central horizontal crop, backlit particles need large-scale legibility at a banner height of 230 px. Edge-to-edge picture, no UI, no text, no watermark, no emblems, no orange or red lighting.

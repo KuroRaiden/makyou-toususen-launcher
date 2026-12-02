@@ -1,0 +1,14 @@
+/build*/
+/core-build*/
+/deps/
+/roms/
+/patches/
+/.vs/
+**/settings.ini
+*.exe
+*.dll
+*.ips
+*.bps
+*.smd
+*.zip
+*.dmp

@@ -1,0 +1,456 @@
+--- a/core/input_hw/gamepad.c
++++ b/core/input_hw/gamepad.c
+@@ -56,6 +56,25 @@
+ 
+ static uint8 latch;
+ 
++size_t gamepad_rollback_context(uint8 *data, int loading)
++{
++  if (data)
++  {
++    if (loading)
++    {
++      memcpy(gamepad, data, sizeof(gamepad));
++      memcpy(flipflop, data + sizeof(gamepad), sizeof(flipflop));
++      latch = data[sizeof(gamepad) + sizeof(flipflop)];
++    }
++    else
++    {
++      memcpy(data, gamepad, sizeof(gamepad));
++      memcpy(data + sizeof(gamepad), flipflop, sizeof(flipflop));
++      data[sizeof(gamepad) + sizeof(flipflop)] = latch;
++    }
++  }
++  return sizeof(gamepad) + sizeof(flipflop) + 1;
++}
+ 
+ void gamepad_reset(int port)
+ {
+--- a/core/input_hw/teamplayer.c
++++ b/core/input_hw/teamplayer.c
+@@ -45,6 +45,15 @@
+   uint8 Table[12];
+ } teamplayer[2];
+ 
++size_t teamplayer_rollback_context(uint8 *data, int loading)
++{
++  if (data)
++  {
++    if (loading) memcpy(teamplayer, data, sizeof(teamplayer));
++    else memcpy(data, teamplayer, sizeof(teamplayer));
++  }
++  return sizeof(teamplayer);
++}
+ 
+ void teamplayer_init(int port)
+ {
+--- a/core/sound/blip_buf.c
++++ b/core/sound/blip_buf.c
+@@ -758,6 +758,26 @@
+ 	return (blip_buffer_state_t*)calloc(1, sizeof(blip_buffer_state_t));
+ }
+ 
++size_t blip_rollback_context(blip_t *buf, unsigned char *data, int loading)
++{
++  blip_buffer_state_t context = {0};
++  if (!buf)
++    return 0;
++  if (data)
++  {
++    if (loading)
++    {
++      memcpy(&context, data, sizeof(context));
++      blip_load_buffer_state(buf, &context);
++    }
++    else
++    {
++      blip_save_buffer_state(buf, &context);
++      memcpy(data, &context, sizeof(context));
++    }
++  }
++  return sizeof(context);
++}
+ void blip_delete_buffer_state(blip_buffer_state_t *state)
+ {
+ 	if (state == NULL) return;
+--- a/core/sound/sound.c
++++ b/core/sound/sound.c
+@@ -61,6 +61,26 @@
+ static int fm_cycles_count;
+ static int fm_cycles_busy;
+ 
++size_t sound_rollback_context(uint8 *data, int loading)
++{
++  size_t offset = 0;
++#define TRANSFER(field) do { \
++  if (data) { \
++    if (loading) memcpy(&(field), data + offset, sizeof(field)); \
++    else memcpy(data + offset, &(field), sizeof(field)); \
++  } \
++  offset += sizeof(field); \
++} while (0)
++  TRANSFER(fm_last);
++  TRANSFER(fm_cycles_start);
++  TRANSFER(fm_cycles_count);
++  TRANSFER(fm_cycles_busy);
++#undef TRANSFER
++  if (data && loading)
++    fm_ptr = fm_buffer;
++  return offset;
++}
++
+ /* YM chip function pointers */
+ static void (*YM_Update)(int *buffer, int length);
+ void (*fm_reset)(unsigned int cycles);
+--- a/core/state.h
++++ b/core/state.h
+@@ -53,5 +53,6 @@
+ /* Function prototypes */
+ extern int state_load(unsigned char *state);
+ extern int state_save(unsigned char *state);
++extern size_t system_rollback_context(uint8 *data, int loading);
+ 
+ #endif
+--- a/core/system.c
++++ b/core/system.c
+@@ -58,6 +58,39 @@
+ static EQSTATE eq[2];
+ static int16 llp,rrp;
+ 
++/* Local snapshots retain execution state that portable save files omit. */
++extern size_t gamepad_rollback_context(uint8 *data, int loading);
++extern size_t teamplayer_rollback_context(uint8 *data, int loading);
++extern size_t sound_rollback_context(uint8 *data, int loading);
++extern size_t blip_rollback_context(blip_t *buf, uint8 *data, int loading);
++
++size_t system_rollback_context(uint8 *data, int loading)
++{
++  size_t offset = 0;
++  int i;
++#define TRANSFER(field) do { \
++  if (data) { \
++    if (loading) memcpy(&(field), data + offset, sizeof(field)); \
++    else memcpy(data + offset, &(field), sizeof(field)); \
++  } \
++  offset += sizeof(field); \
++} while (0)
++  TRANSFER(bitmap.viewport);
++  TRANSFER(pause_b);
++  TRANSFER(eq);
++  TRANSFER(llp);
++  TRANSFER(rrp);
++  TRANSFER(m68k);
++  TRANSFER(input);
++#undef TRANSFER
++  offset += gamepad_rollback_context(data ? data + offset : NULL, loading);
++  offset += teamplayer_rollback_context(data ? data + offset : NULL, loading);
++  offset += sound_rollback_context(data ? data + offset : NULL, loading);
++  for (i = 0; i < 4; ++i)
++    offset += blip_rollback_context(snd.blips[i], data ? data + offset : NULL, loading);
++  return offset;
++}
++
+ /******************************************************************************************/
+ /* Audio subsystem                                                                        */
+ /******************************************************************************************/
+--- a/core/vdp_render.c
++++ b/core/vdp_render.c
+@@ -583,6 +583,138 @@
+ /* Background & Sprite line buffers */
+ static uint8 linebuf[2][0x200];
+ 
++/* Launcher-only view of the cartridge's live scrolling background. */
++static int makyou_backdrop;
++typedef const uint16 *(*makyou_palette_lookup_t)(unsigned int player, unsigned int character, unsigned int costume);
++static makyou_palette_lookup_t makyou_palette_lookup;
++static const uint16 *makyou_fighter_palettes[4];
++static uint16 makyou_line_colors[0x200];
++static int makyou_color_line;
++
++void makyou_set_backdrop(int enabled)
++{
++  makyou_backdrop = enabled;
++}
++
++int makyou_has_menu_wave(void)
++{
++  return system_hw == SYSTEM_MD && (reg[1] & 0x40) &&
++    reg[2] == 0x30 && reg[4] == 0x07 && reg[7] == 0x20 && (reg[11] & 7) == 7;
++}
++
++void makyou_set_fighter_palettes(makyou_palette_lookup_t lookup)
++{
++  makyou_palette_lookup = lookup;
++}
++
++/* Rendering only. These offsets identify the four live fighter objects in
++ * Makyou Toitsusen's work RAM. CPU-owned objects use controller index $FF. */
++static unsigned int makyou_ram_word(unsigned int offset)
++{
++  uint16 word;
++  memcpy(&word, work_ram + offset, sizeof(word));
++  return word;
++}
++
++static unsigned int makyou_fighter_marker(unsigned int slot, unsigned int *player)
++{
++  const unsigned int base = 0x8400 + slot * 0x400;
++  *player = makyou_ram_word(base + 0x76) >> 8;
++  if (makyou_ram_word(base) != 1 || makyou_ram_word(base + 2) != 0x2668 ||
++      makyou_ram_word(base + 0x70) != slot * 0x400)
++    return 0;
++  return (makyou_ram_word(base + 0x1c) << 16) | makyou_ram_word(base + 0x1e);
++}
++
++/* Copy only P1's live fighter patterns from the preview session's sprite
++ * table. Index zero stays transparent. The launcher supplies its own colors. */
++int makyou_read_fighter_sprite(unsigned int marker, uint8 *pixels, size_t capacity,
++                             unsigned int *width, unsigned int *height)
++{
++  struct { int x, y, w, h; unsigned int attr; } pieces[80];
++  unsigned int slot, player, tile, link = 0, count = 0, i;
++  int left = 512, top = 512, right = -128, bottom = -128;
++  if (!marker || system_hw != SYSTEM_MD || (reg[12] & 8) || makyou_backdrop)
++    return 0;
++  for (slot = 0; slot < 4; ++slot)
++    if (makyou_fighter_marker(slot, &player) == marker && player == 0) break;
++  if (slot == 4) return 0;
++  tile = 512 + 128 * slot;
++  for (i = 0; i < 80 && link < 80; ++i)
++  {
++    uint16 data[4];
++    const unsigned int address = (satb + link * 8) & 0xffff;
++    unsigned int name;
++    memcpy(data, vram + address, sizeof(data));
++    name = data[2] & 0x7ff;
++    if (name >= tile && name < tile + 92)
++    {
++      const int x = (data[3] & 511) - 128, y = (data[0] & 511) - 128;
++      const int w = (((data[1] >> 10) & 3) + 1) * 8, h = (((data[1] >> 8) & 3) + 1) * 8;
++      pieces[count].x = x; pieces[count].y = y;
++      pieces[count].w = w; pieces[count].h = h; pieces[count++].attr = data[2];
++      if (x < left) left = x;
++      if (y < top) top = y;
++      if (x + w > right) right = x + w;
++      if (y + h > bottom) bottom = y + h;
++    }
++    link = data[1] & 0x7f;
++    if (!link) break;
++  }
++  if (!count || right - left > 144 || bottom - top > 160 ||
++      (size_t)(right - left) * (bottom - top) > capacity)
++    return 0;
++  *width = right - left;
++  *height = bottom - top;
++  memset(pixels, 0, (size_t)*width * *height);
++  for (i = 0; i < count; ++i)
++  {
++    int x, y;
++    for (y = 0; y < pieces[i].h; ++y)
++    {
++      const int sy = pieces[i].attr & 0x1000 ? pieces[i].h - 1 - y : y;
++      for (x = 0; x < pieces[i].w; ++x)
++      {
++        const int sx = pieces[i].attr & 0x800 ? pieces[i].w - 1 - x : x;
++        const unsigned int pattern = (pieces[i].attr & 0x7ff) + (sx / 8) * (pieces[i].h / 8) + sy / 8;
++        const uint8 shade = bg_pattern_cache[(pattern << 6) + (sy & 7) * 8 + (sx & 7)] & 15;
++        uint8 *dest = pixels + (pieces[i].y + y - top) * *width + pieces[i].x + x - left;
++        if (!*dest) *dest = shade;
++      }
++    }
++  }
++  return 1;
++}
++
++static void makyou_prepare_palette_line(void)
++{
++  unsigned int slot;
++  if (!makyou_palette_lookup || makyou_backdrop || system_hw != SYSTEM_MD || (reg[12] & 8))
++    return;
++  for (slot = 0; slot < 4; ++slot)
++  {
++    unsigned int player;
++    const unsigned int character = makyou_fighter_marker(slot, &player);
++    makyou_fighter_palettes[slot] = NULL;
++    if (player < 4 && character)
++    {
++      const unsigned int costume = work_ram[0xa160 + (player ^ 1)];
++      makyou_fighter_palettes[slot] = makyou_palette_lookup(player, character, costume);
++      makyou_color_line |= makyou_fighter_palettes[slot] != NULL;
++    }
++  }
++  if (makyou_color_line)
++    memset(makyou_line_colors, 0, sizeof(makyou_line_colors));
++}
++
++static const uint16 *makyou_tile_palette(unsigned int name)
++{
++  /* The final 36 patterns in each block can carry round-announcement text. */
++  if (!makyou_color_line || name < 512 || name >= 1024 || (name & 127) >= 92)
++    return NULL;
++  return makyou_fighter_palettes[(name - 512) >> 7];
++}
++
+ /* Sprite limit flag */
+ static uint8 spr_ovr;
+ 
+@@ -1587,6 +1719,9 @@
+     DRAW_COLUMN(atbuf, v_line)
+   }
+ 
++  if (makyou_backdrop)
++    return;
++
+   if (w == (line >= a))
+   {
+     /* Window takes up entire line */
+@@ -1762,6 +1897,9 @@
+     atbuf = nt[index & pf_col_mask];
+     DRAW_COLUMN(atbuf, v_line)
+   }
++
++  if (makyou_backdrop)
++    return;
+ 
+   if (w == (line >= a))
+   {
+@@ -3825,6 +3963,7 @@
+   uint8 *src, *s, *lb;
+   uint32 temp, v_line;
+   uint32 attr, name, atex;
++  const uint16 *custom;
+ 
+   /* Sprite list for current line */
+   object_info_t *object_info = obj_info[line];
+@@ -3874,6 +4013,7 @@
+ 
+       /* Pattern name base */
+       name = attr & 0x07FF;
++      custom = makyou_tile_palette(name);
+ 
+       /* Mask vflip/hflip */
+       attr &= 0x1800;
+@@ -3902,7 +4042,27 @@
+       {
+         temp = attr | ((name + s[column]) & 0x07FF);
+         src = &bg_pattern_cache[(temp << 6) | (v_line)];
+-        DRAW_SPRITE_TILE(8,atex,lut[1])
++        if (custom)
++        {
++          uint16 *colors = &makyou_line_colors[lb - linebuf[0]];
++          for (i = 0; i < 8; ++i)
++          {
++            const unsigned int color = *src++ & 15;
++            if (color)
++            {
++              const unsigned int below = lb[i];
++              if (color >= 6 && !(below & 0x80) &&
++                  ((atex & 0x40) || !(below & 0x40) || !(below & 0x0f)))
++                colors[i] = custom[color - 6] + 1;
++              lb[i] = lut[1][(below << 8) | atex | color];
++              status |= (below & 0x80) >> 2;
++            }
++          }
++        }
++        else
++        {
++          DRAW_SPRITE_TILE(8,atex,lut[1])
++        }
+       }
+     }
+ 
+@@ -4875,7 +5035,11 @@
+     render_bg(line);
+ 
+     /* Render sprite layer */
+-    render_obj(line & 1);
++    if (!makyou_backdrop)
++    {
++      makyou_prepare_palette_line();
++      render_obj(line & 1);
++    }
+ 
+     /* Left-most column blanking */
+     if (reg[0] & 0x20)
+@@ -4918,6 +5082,7 @@
+ 
+   /* Pixel color remapping */
+   remap_line(line);
++  makyou_color_line = 0;
+ }
+ 
+ void blank_line(int line, int offset, int width)
+@@ -4967,10 +5132,21 @@
+ #else
+     /* Convert VDP pixel data to output pixel format */
+     PIXEL_OUT_T *dst = ((PIXEL_OUT_T *)&bitmap.data[(line * bitmap.pitch)]);
+-    if (config.lcd)
+-    {
++    if (makyou_color_line)
++    {
++      const uint16 *colors = &makyou_line_colors[0x20 - bitmap.viewport.x];
+       do
+       {
++        const uint16 custom = *colors++;
++        const uint8 original = *src++;
++        *dst++ = custom && (original & 15) ? pixel_lut[1][custom - 1] : pixel[original];
++      }
++      while (--width);
++    }
++    else if (config.lcd)
++    {
++      do
++      {
+         RENDER_PIXEL_LCD(src,dst,pixel,config.lcd);
+       }
+       while (--width);
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3300,7 +3300,10 @@
+    input_reset();
+ }
+ 
+-size_t retro_serialize_size(void) { return STATE_SIZE; }
++size_t retro_serialize_size(void)
++{
++   return STATE_SIZE + (system_hw == SYSTEM_MD ? system_rollback_context(NULL, 0) : 0);
++}
+ 
+ extern int8 fast_savestates;
+ 
+@@ -3321,11 +3324,14 @@
+ 
+ bool retro_serialize(void *data, size_t size)
+ { 
++   size_t extended_size = retro_serialize_size();
+    fast_savestates = get_fast_savestates();
+-   if (size != STATE_SIZE)
++   if ((size != STATE_SIZE) && (size != extended_size))
+       return FALSE;
+ 
+    state_save(data);
++   if (size > STATE_SIZE)
++      system_rollback_context((uint8 *)data + STATE_SIZE, 0);
+    if (fast_savestates) save_sound_buffer();
+ 
+    return TRUE;
+@@ -3333,8 +3339,9 @@
+ 
+ bool retro_unserialize(const void *data, size_t size)
+ {
++   size_t extended_size = retro_serialize_size();
+    fast_savestates = get_fast_savestates();
+-   if (size != STATE_SIZE)
++   if ((size != STATE_SIZE) && (size != extended_size))
+       return FALSE;
+ 
+    if (!state_load((uint8_t*)data))
+@@ -3345,6 +3352,8 @@
+ #ifdef HAVE_OVERCLOCK
+    update_overclock();
+ #endif
++   if (size > STATE_SIZE)
++      system_rollback_context((uint8 *)data + STATE_SIZE, 1);
+ 
+    return TRUE;
+ }

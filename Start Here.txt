@@ -1,0 +1,94 @@
+Makyou Toususen launcher
+Yu Yu Hakusho: Makyou Toitsusen for Windows x64
+
+PLAY ON THIS PC
+
+1. Open Makyou Toususen launcher.exe in File Explorer.
+2. In Local play, select the original Japanese .md cartridge. Select the IPS
+   patch too if you want English. Use Game language to switch editions.
+3. Connect up to four controllers and select Play locally. For a free-for-all
+   in English, choose Practice Match, Battle Royale, then 4 Players. At the
+   controller assignment screen, each player presses a gameplay button to
+   join. The game sees a Mega Drive Team Player adapter on port 1.
+
+After the launcher reads the Japanese ROM, its background animates using
+the original menu's waving text. The spirit illustration appears while the
+ROM starts or until you select a supported cartridge.
+
+Keyboard player 1 uses the arrow keys, A/S/D for Mega Drive A/B/C, Q/W/E for
+X/Y/Z, Enter for Start, and R for Mode. In Controls, select a controller and
+an action's current binding, then press the new button on that controller.
+Use Esc or Cancel to stop capture, or Clear binding to unbind the action.
+In the launcher and overlay, South / Cross accepts and East / Circle goes
+back outside button capture.
+
+F1 opens Controls during a game. Esc opens the game menu, which also has a
+Return to launcher button. You can also close the game window. The launcher
+is hidden and suspends its controller navigation while the game is open.
+
+CUSTOM FIGHTER PALETTES
+
+Open Palettes and select a fighter and controller slot. Select A / Start,
+B, or C to edit the palette activated by that Mega Drive button at
+character select. The editor shows the mapped controller button and, for
+Controller 1, the keyboard key. Start uses the same palette as A.
+
+The sprite preview shows your draft colors in three poses from the
+cartridge. Preview 1 shows idle, Preview 2 shows an attack, and Preview 3
+shows a run. Choose Apply palette to save the selected button's swatches,
+or Restore stock to reset that button's palette. Colors saved before this
+update are copied to A, B, and C so each button keeps them.
+
+Palettes use Mega Drive colors. They need distinct light and dark shades
+and a contrasting accent. The skin shadow and highlight cannot be #000000.
+Edits affect each controller slot's fighters during play. CPU fighters use
+their stock colors.
+
+Online rooms share the custom palettes saved under Controller 1. Hover a
+player's palette count in the room to see their swatches. Everyone sees
+the shared colors on that player's fighter during the match.
+
+PLAY ONLINE
+
+1. Everyone selects the same language and uses the same launcher package,
+   original ROM, and, for English, IPS patch. Restart a running relay with
+   the executable in this package to support button-specific palettes.
+2. Open Online rooms and enter a unique username. Set Lobby server to the
+   same server as the rest of your group.
+3. One player selects Host a room and shares Copy invite code. Everyone
+   else enters that code and selects Join room.
+4. Each player selects Ready. The host selects Start match with two to four
+   players ready. Each online client supplies one player's inputs using
+   Controller 1 or the player 1 keyboard controls.
+5. Use room chat before the match. Press F2 to use the same chat during
+   play. Online gameplay continues while the chat or control overlay is
+   open, and the local player sends neutral input until the overlay closes.
+
+If a player closes their online game, everyone returns to the same room.
+The host can start another match after everyone is ready again.
+
+LOBBY SERVER
+
+For testing multiple copies on one PC, leave Lobby server set to 127.0.0.1.
+Host a room starts a loopback relay for you. Give each copy a different name.
+
+For LAN or Internet play, run Makyou Relay.exe on a machine reachable by
+everyone on IPv4 UDP port 27860. The relay operator can change the port with
+--port. Each player enters that server's hostname or address once. If you
+choose a custom port, use hostname:port. Room invites use codes, so the room
+host's address never has to be typed by other players.
+
+The launcher includes a native implementation of the Autopunch UDP
+rendezvous protocol. It tries direct peer connections and forwards game
+packets through the lobby server when direct routes are unavailable.
+Use a relay you trust. Chat and lobby traffic are plain UDP, and direct
+peer connections expose network addresses to the players in your room.
+The package includes the server executable.
+
+FILES
+
+The launcher reads and patches the ROM in memory. Keep your original ROM
+and IPS file anywhere the launcher can read them. Share the Windows ZIP
+with other players. They provide their own game files and settings.
+
+Source is in source/. Third-party notices are in licenses/.
