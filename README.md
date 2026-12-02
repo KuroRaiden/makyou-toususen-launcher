@@ -5,12 +5,16 @@ A Windows x64 launcher for Yu Yu Hakusho: Makyou Toitsusen using the Genesis Plu
 ## Play the portable build
 
 1. Download the [Windows x64 ZIP](https://github.com/KuroRaiden/makyou-toususen-launcher/releases/latest) and extract the whole folder.
-2. Open `Makyou Toususen launcher.exe` and select your original Japanese Mega Drive ROM in **Local play**. To play in English, add your own translation IPS and choose English.
+2. Open `Makyou Toususen launcher.exe` and select your original Japanese Mega Drive ROM in **Local play**. To play in English, select the included IPS from `patches/` and choose English.
 3. Choose **Play locally** or open **Online rooms** to play with friends. The ZIP includes the relay for hosting. See [Start Here](Start%20Here.txt) for relay setup and in-game shortcuts.
 
 The launcher supports four-player local and online matches, invite codes, and match chat. Remap gameplay actions under **Controls**. Under **Palettes**, edit each fighter's A / Start, B, and C colors and see changes in Preview 1–3. Online players share the palettes saved under Controller 1.
 
-The portable folder contains the Windows executables, runtime DLLs, controller database, and launcher assets. Settings are saved in that folder. Supply your own ROM and optional translation patch.
+The portable folder contains the Windows executables, runtime DLLs, controller database, launcher assets, and optional English IPS. Settings are saved in that folder. Supply your own ROM.
+
+## English translation
+
+The portable ZIP includes the English IPS by M.I.J.E.T. with translation assistance from HisshouBuraiKen, along with its original readme. [Romhacking.net listing](https://www.romhacking.net/translations/1222/) · [Translation project](https://mijet.eludevisibility.org/Yu%20Yu%20Hakusho/YuuYuuHakusho.html)
 
 ## Build and third-party notices
 

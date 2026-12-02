@@ -4,8 +4,8 @@ Yu Yu Hakusho: Makyou Toitsusen for Windows x64
 PLAY ON THIS PC
 
 1. Open Makyou Toususen launcher.exe in File Explorer.
-2. In Local play, select the original Japanese .md cartridge. Select the IPS
-   patch too if you want English. Use Game language to switch editions.
+2. In Local play, select your original Japanese .md cartridge. For English,
+   select the included IPS from patches/ and choose English in Game language.
 3. Connect up to four controllers and select Play locally. For a free-for-all
    in English, choose Practice Match, Battle Royale, then 4 Players. At the
    controller assignment screen, each player presses a gameplay button to
@@ -88,7 +88,13 @@ The package includes the server executable.
 FILES
 
 The launcher reads and patches the ROM in memory. Keep your original ROM
-and IPS file anywhere the launcher can read them. Share the Windows ZIP
-with other players. They provide their own game files and settings.
+anywhere the launcher can read it. The portable Windows ZIP includes the
+English IPS and its original readme. Each player provides their own ROM.
 
 Source is in source/. Third-party notices are in licenses/.
+
+ENGLISH TRANSLATION CREDITS
+
+English IPS by M.I.J.E.T. with assistance from HisshouBuraiKen.
+https://www.romhacking.net/translations/1222/
+https://mijet.eludevisibility.org/Yu%20Yu%20Hakusho/YuuYuuHakusho.html
