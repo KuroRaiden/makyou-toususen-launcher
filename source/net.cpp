@@ -138,10 +138,10 @@ struct Udp {
         getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len);
         port = ntohs(addr.sin_port);
     }
-    void send(const sockaddr_in& addr, const Bytes& bytes) const {
-        if (addr.sin_port)
+    bool send(const sockaddr_in& addr, std::span<const uint8_t> bytes) const {
+        return addr.sin_port &&
             sendto(fd, reinterpret_cast<const char*>(bytes.data()), static_cast<int>(bytes.size()), 0,
-                reinterpret_cast<const sockaddr*>(&addr), sizeof addr);
+                reinterpret_cast<const sockaddr*>(&addr), sizeof addr) == static_cast<int>(bytes.size());
     }
     int read(std::array<uint8_t, wireLimit>& buf, sockaddr_in& from) const {
         int size = sizeof from;
@@ -149,6 +149,18 @@ struct Udp {
             reinterpret_cast<sockaddr*>(&from), &size);
     }
 };
+
+sockaddr_in toSocketAddress(NetworkEndpoint endpoint) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = endpoint.ipv4;
+    address.sin_port = htons(endpoint.port);
+    return address;
+}
+
+bool loopbackAddress(const sockaddr_in& address) {
+    return (ntohl(address.sin_addr.s_addr) >> 24) == 127;
+}
 
 sockaddr_in lookup(const std::string& server) {
     const auto split = server.find(':');
@@ -299,7 +311,8 @@ void autopunch(const Udp& udp, std::map<std::string, Room>& rooms,
     }
 }
 
-void relayPacket(Udp& udp, std::map<std::string, Room>& rooms, const sockaddr_in& from, Reader in) {
+void relayPacket(Udp& udp, std::map<std::string, Room>& rooms, const sockaddr_in& from, Reader in,
+                 bool localHostOnly) {
     const auto now = Clock::now();
     if (in.type() == Hello) {
         const auto id = in.n(8);
@@ -318,6 +331,7 @@ void relayPacket(Udp& udp, std::map<std::string, Room>& rooms, const sockaddr_in
             }
         }
         if (code.empty()) {
+            if (localHostOnly && (!loopbackAddress(from) || !rooms.empty())) return;
             if (rooms.size() >= lobbyLimit) { sendError(udp, from, id, "The lobby server is full."); return; }
             do {
                 code.clear();
@@ -442,22 +456,24 @@ void relayPacket(Udp& udp, std::map<std::string, Room>& rooms, const sockaddr_in
     slot->last = now;
     broadcast(udp, room);
 }
-}
 
-int runRelay(uint16_t port, bool localOnly) {
+struct RelayServer {
     Udp udp;
-    udp.open(port, localOnly);
-    std::printf("Makyou Toususen lobby relay listening on IPv4 UDP %u\n", udp.port);
     std::map<std::string, Room> rooms;
-    std::array<uint8_t, wireLimit> data{};
-    auto last = Clock::now();
-    while (true) {
+    Clock::time_point last = Clock::now();
+    std::unique_ptr<NatTraversal> nat;
+
+    void tick() {
+        if (nat) nat->tick();
+        std::array<uint8_t, wireLimit> data{};
         for (int i = 0; i < 1024; ++i) {
             sockaddr_in from{};
             const int size = udp.read(data, from);
             if (size <= 0) break;
             Reader packet{data.data(), static_cast<size_t>(size)};
-            if (packet.header()) relayPacket(udp, rooms, from, packet);
+            if (packet.header()) relayPacket(udp, rooms, from, packet, nat != nullptr);
+            else if (nat && nat->receive({from.sin_addr.s_addr, ntohs(from.sin_port)},
+                         {data.data(), static_cast<size_t>(size)})) continue;
             else if (size >= 80 && data[0] == 'M' && data[1] == 'L' &&
                      (data[2] == 1 || data[2] == 2) && data[3] == Hello) {
                 Packet response(Error);
@@ -489,8 +505,50 @@ int runRelay(uint16_t port, bool localOnly) {
                 ++it;
             }
         }
+    }
+};
+}
+
+int runRelay(uint16_t port, bool localOnly) {
+    RelayServer relay;
+    relay.udp.open(port, localOnly);
+    std::printf("Makyou Toususen lobby relay listening on IPv4 UDP %u\n", relay.udp.port);
+    while (true) {
+        relay.tick();
         Sleep(2);
     }
+}
+
+struct HostedRelay::Impl {
+    RelayServer relay;
+    std::vector<std::uint32_t> local;
+};
+
+HostedRelay::HostedRelay() = default;
+HostedRelay::~HostedRelay() = default;
+
+std::uint16_t HostedRelay::open(NatOptions options) {
+    auto next = std::make_unique<Impl>();
+    auto& relay = next->relay;
+    relay.udp.open(0, false);
+    next->local = NatTraversal::local_interfaces();
+    relay.nat = std::make_unique<NatTraversal>(relay.udp.port,
+        [&relay](NetworkEndpoint endpoint, std::span<const std::uint8_t> bytes) {
+            return relay.udp.send(toSocketAddress(endpoint), bytes);
+        }, [](NetworkEndpoint) {}, std::move(options));
+    const auto port = relay.udp.port;
+    impl = std::move(next);
+    return port;
+}
+
+void HostedRelay::tick() { if (impl) impl->relay.tick(); }
+void HostedRelay::close() { impl.reset(); }
+bool HostedRelay::running() const { return impl != nullptr; }
+bool HostedRelay::discovering() const { return impl && impl->relay.nat->info().searching; }
+std::optional<RoomInvite> HostedRelay::invite(std::string_view code, bool english) const {
+    if (!impl || discovering()) return std::nullopt;
+    const auto mapping = impl->relay.nat->info();
+    return RoomInvite::makeAutomatic(code, english, mapping.public_endpoint, impl->relay.udp.port, impl->local);
 }
 
 struct Lobby::Impl {
@@ -500,6 +558,9 @@ struct Lobby::Impl {
     };
     Udp udp;
     sockaddr_in server{};
+    std::vector<sockaddr_in> joinCandidates;
+    std::string joinError;
+    std::unique_ptr<NatTraversal> nat;
     RoomView view;
     std::string status, desiredRoom, name, fingerprint;
     PlayerPalettes desiredPalettes{};
@@ -515,6 +576,13 @@ struct Lobby::Impl {
     std::deque<std::pair<uint8_t, Bytes>> game;
     std::map<uint32_t, ChatLine> pendingChat;
 
+    void addCandidate(NetworkEndpoint endpoint) {
+        const auto address = toSocketAddress(endpoint);
+        if (endpoint && joinCandidates.size() < 12 &&
+            std::ranges::none_of(joinCandidates, [&](const auto& entry) { return same(address, entry); }))
+            joinCandidates.push_back(address);
+    }
+
     Packet serverPacket(Type type) const {
         Packet packet(type);
         packet.n(id, 8);
@@ -529,6 +597,10 @@ struct Lobby::Impl {
         return packet;
     }
     void reset(std::string message = {}) {
+        nat.reset();
+        joinCandidates.clear();
+        joinError.clear();
+        server = {};
         udp.close();
         view = {};
         status = std::move(message);
@@ -631,6 +703,7 @@ struct Lobby::Impl {
     void receive(const sockaddr_in& from, Reader in, Time now) {
         const bool fromServer = same(from, server);
         if (!in.header()) {
+            if (nat && nat->receive({from.sin_addr.s_addr, ntohs(from.sin_port)}, {in.data, in.len})) return;
             if (!fromServer || in.len != 8) return;
             // Autopunch reports the peer's mapped UDP port and IPv4 address.
             sockaddr_in address{};
@@ -641,15 +714,29 @@ struct Lobby::Impl {
                 if (same(route.advertised, address)) route.candidate = address;
             return;
         }
+        const bool joinReply = !server.sin_port && std::ranges::any_of(joinCandidates,
+            [&](const auto& candidate) { return same(from, candidate); });
         switch (in.type()) {
         case Error:
-            if (fromServer && in.n(8) == id) {
+            if ((fromServer || joinReply) && in.n(8) == id) {
                 const auto message = in.string(150);
-                if (in.done()) reset(message);
+                if (in.done()) {
+                    if (joinReply) {
+                        if (joinError.empty() || message != "Room code not found.") joinError = message;
+                    } else reset(message);
+                }
             }
             return;
         case Snapshot:
-            if (fromServer) updateSnapshot(in, now);
+            if (fromServer || joinReply) {
+                updateSnapshot(in, now);
+                if (joinReply && view.self >= 0) {
+                    server = from;
+                    nat.reset();
+                    joinCandidates.clear();
+                    joinError.clear();
+                }
+            }
             return;
         case Swatches:
             if (fromServer && cookie && in.n(8) == id && in.n(8) == cookie) {
@@ -704,6 +791,7 @@ struct Lobby::Impl {
     }
     void tick() {
         if (!id) return;
+        if (nat) nat->tick();
         const auto now = Clock::now();
         std::array<uint8_t, wireLimit> bytes{};
         for (int i = 0; i < 512 && id; ++i) {
@@ -714,7 +802,9 @@ struct Lobby::Impl {
         }
         if (!id) return;
         if (now - lastServer > 9s) {
-            reset(view.self >= 0 ? "Lost contact with the lobby server." :
+            if (!joinError.empty()) reset(joinError);
+            else if (!server.sin_port) reset("The host did not respond. Ask for a fresh code and check that their room is open.");
+            else reset(view.self >= 0 ? "Lost contact with the lobby server." :
                 "No reply from the lobby server. Check its address and UDP port.");
             return;
         }
@@ -728,7 +818,8 @@ struct Lobby::Impl {
                 hello.string(name);
                 hello.string(fingerprint);
                 hello.palettes(desiredPalettes);
-                udp.send(server, hello.bytes);
+                if (server.sin_port) udp.send(server, hello.bytes);
+                else for (const auto& candidate : joinCandidates) udp.send(candidate, hello.bytes);
                 return;
             }
             auto ping = serverPacket(Ping);
@@ -743,7 +834,8 @@ struct Lobby::Impl {
             udp.send(server, local);
             for (size_t i = 0; i < routes.size(); ++i) {
                 auto& route = routes[i];
-                if (static_cast<int>(i) == view.self || !route.advertised.sin_port) continue;
+                if (static_cast<int>(i) == view.self || !route.advertised.sin_port ||
+                    (loopbackAddress(route.advertised) && !loopbackAddress(server))) continue;
                 Bytes query = local;
                 const auto* ip = reinterpret_cast<const uint8_t*>(&route.advertised.sin_addr.s_addr);
                 const auto* port = reinterpret_cast<const uint8_t*>(&route.advertised.sin_port);
@@ -773,22 +865,59 @@ struct Lobby::Impl {
 
 Lobby::Lobby() : impl(std::make_unique<Impl>()) {}
 Lobby::~Lobby() = default;
-void Lobby::connect(const std::string& server, const std::string& name, const std::string& code,
-                    const std::string& fingerprint, const PlayerPalettes& palettes) {
+void Lobby::prepare(const std::string& name, const std::string& code, const std::string& fingerprint,
+                    const PlayerPalettes& palettes) {
     if (name.empty() || name.size() > 24 || std::ranges::any_of(name, [](unsigned char c) { return c < 32 || c == 127; }))
         throw std::runtime_error("Enter a username up to 24 bytes.");
     if (!code.empty() && !roomCode(code)) throw std::runtime_error("Enter the eight-character room code.");
     if (!validPalettes(palettes)) throw std::runtime_error("Correct the custom fighter colors before joining.");
     leave();
     impl->udp.open(0, false);
-    impl->server = lookup(server);
     impl->id = randomNumber();
     impl->name = name;
     impl->desiredRoom = code;
     impl->fingerprint = fingerprint;
     impl->desiredPalettes = palettes;
     impl->lastServer = Clock::now();
+}
+
+void Lobby::connect(const std::string& server, const std::string& name, const std::string& code,
+                    const std::string& fingerprint, const PlayerPalettes& palettes) {
+    prepare(name, code, fingerprint, palettes);
+    try { impl->server = lookup(server); }
+    catch (...) { impl->reset(); throw; }
     impl->status = "Connecting to the lobby server...";
+    tick();
+}
+
+void Lobby::connect(const RoomInvite& invite, const std::string& name, const std::string& fingerprint,
+                    const PlayerPalettes& palettes, NatOptions options) {
+    if (!invite.automatic()) {
+        connect(invite.relay, name, invite.code, fingerprint, palettes);
+        return;
+    }
+    prepare(name, invite.code, fingerprint, palettes);
+    try {
+        bool onLocalNetwork = false;
+        for (auto address : invite.localAddresses) {
+            if (!NatTraversal::same_lan(address)) continue;
+            impl->addCandidate({address, invite.localPort});
+            onLocalNetwork = true;
+        }
+        if (invite.publicEndpoint) {
+            impl->addCandidate(invite.publicEndpoint);
+            auto& connection = *impl;
+            options.stun.clear(); // Only the host needs a public address for the invitation.
+            impl->nat = std::make_unique<NatTraversal>(impl->udp.port,
+                [&connection](NetworkEndpoint endpoint, std::span<const std::uint8_t> bytes) {
+                    return connection.udp.send(toSocketAddress(endpoint), bytes);
+                }, [&connection](NetworkEndpoint endpoint) { connection.addCandidate(endpoint); }, std::move(options));
+            impl->nat->target(invite.publicEndpoint, invite.localPort);
+        } else if (!onLocalNetwork) {
+            throw std::runtime_error("This code is for a local network. Join the host's network and try again.");
+        }
+    } catch (...) { impl->reset(); throw; }
+    impl->status = "Connecting to the host...";
     tick();
 }
 void Lobby::tick() { impl->tick(); }

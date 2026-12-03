@@ -32,6 +32,7 @@ struct Settings {
     fs::path rom;
     fs::path patch;
     bool english = false;
+    bool customRelay = false;
     char name[25] = "Player";
     char relay[129] = "127.0.0.1";
     char discordApp[21]{};
@@ -45,6 +46,7 @@ struct Settings {
             else if (key == "patch" && input >> std::quoted(value)) patch = pathFromUtf8(value);
             else if (key == "name" && input >> std::quoted(value)) SDL_strlcpy(name, value.c_str(), sizeof name);
             else if (key == "relay" && input >> std::quoted(value)) SDL_strlcpy(relay, value.c_str(), sizeof relay);
+            else if (key == "customrelay") input >> customRelay;
             else if (key == "discordapp" && input >> std::quoted(value) && DiscordPresence::validApplicationId(value))
                 SDL_strlcpy(discordApp, value.c_str(), sizeof discordApp);
             else if (key == "english") input >> english;
@@ -85,6 +87,7 @@ struct Settings {
         std::ofstream output(temp, std::ios::trunc);
         output << "rom " << std::quoted(utf8(rom)) << "\npatch " << std::quoted(utf8(patch))
             << "\nname " << std::quoted(name) << "\nrelay " << std::quoted(relay)
+            << "\ncustomrelay " << customRelay
             << "\ndiscordapp " << std::quoted(discordApp) << "\nenglish " << english << '\n';
         for (size_t i = 0; i < profiles.size(); ++i) {
             output << "profile " << i;
@@ -220,6 +223,7 @@ public:
     }
     ~App() {
         lobby.leave();
+        hostedRelay.tick();
         rollback.reset();
         core.reset();
         backdrop.reset();
@@ -237,7 +241,9 @@ public:
     }
     int loop() {
         while (running) {
+            hostedRelay.tick();
             lobby.tick();
+            if (hostedRelay.running() && !lobby.connected()) hostedRelay.close();
             const auto& room = lobby.view();
             if (core && onlineGame && (!room.active || room.match != launchedMatch)) closeGame(false);
             if (!core && room.active && room.match != launchedMatch) {
@@ -569,13 +575,14 @@ private:
     Clock::time_point nextBackdrop{};
     Page page = Page::Play;
     Overlay overlay = Overlay::Closed;
-    char invite[16]{}, chat[221]{};
+    char invite[512]{}, chat[221]{};
     char discordDraft[21]{};
     std::optional<RoomInvite> pendingDiscordInvite, roomInvite;
     uint32_t lastChat = 0;
     bool focusChat = false;
     std::string notice;
     PROCESS_INFORMATION localRelay{};
+    HostedRelay hostedRelay;
     Clock::time_point nextFrame{};
     std::chrono::nanoseconds frameTime{};
 #ifdef MAKYOU_UI_TEST
@@ -727,7 +734,9 @@ private:
     std::optional<RoomInvite> shareRoom() const {
         const auto& room = lobby.view();
         if (room.self < 0 || room.active || room.starting || core || roomPlayers() >= 4) return std::nullopt;
-        return RoomInvite::make(roomInvite ? roomInvite->relay : settings.relay, room.code, roomEnglish());
+        if (roomInvite) return roomInvite;
+        if (hostedRelay.running()) return hostedRelay.invite(room.code, roomEnglish());
+        return RoomInvite::make(settings.relay, room.code, roomEnglish());
     }
     void updateDiscord() {
         if (discord.ready()) {
@@ -744,25 +753,37 @@ private:
     bool connect(bool host, const RoomInvite* destination = nullptr) {
         notice.clear();
         try {
+            std::optional<RoomInvite> entered;
+            if (!host && !destination) {
+                entered = RoomInvite::parse(invite);
+                if (entered) destination = &*entered;
+            }
             std::string code;
             if (destination) code = destination->code;
             else if (!host) {
+                if (!settings.customRelay)
+                    throw std::runtime_error("Paste the full room code copied by the host.");
                 for (unsigned char c : std::string(invite)) {
                     if (c == ' ' || c == '-') continue;
                     code.push_back(static_cast<char>(SDL_toupper(c)));
                 }
-                if (code.size() != 8) throw std::runtime_error("Enter the eight-character room code.");
+                if (code.size() != 8) throw std::runtime_error("Paste the full room code or enter the server's eight-character code.");
             }
             const bool english = destination ? destination->english : settings.english;
             auto version = sha256(gameBytes(settings.rom, settings.patch, english)) +
                 sha256(fileBytes(library(), 40 * 1024 * 1024));
             auto fingerprint = sha256(Bytes(version.begin(), version.end()));
-            if (host) startLocalRelay();
             launchedMatch = 0;
             chat[0] = 0;
             lastChat = 0;
-            lobby.connect(destination ? destination->relay : settings.relay, settings.name, code, fingerprint,
-                settings.palettes[0]);
+            if (destination) lobby.connect(*destination, settings.name, fingerprint, settings.palettes[0]);
+            else if (host && !settings.customRelay) {
+                const auto port = hostedRelay.open();
+                lobby.connect("127.0.0.1:" + std::to_string(port), settings.name, {}, fingerprint, settings.palettes[0]);
+            } else {
+                if (host) startLocalRelay();
+                lobby.connect(settings.relay, settings.name, code, fingerprint, settings.palettes[0]);
+            }
             roomInvite = destination ? std::optional(*destination) : std::nullopt;
             persist();
             return true;
@@ -1358,7 +1379,7 @@ private:
             const auto& room = lobby.view();
             ImGui::SetTooltip("%s", room.starting || room.active || roomPlayers() >= 4
                 ? "Discord invites are available while the room has open seats."
-                : "Host on a lobby server your friends can reach to share a Discord invite.");
+                : hostedRelay.discovering() ? "Preparing your room code..." : "This room has no shareable code yet.");
         }
         if (!ImGui::BeginPopup("Discord invite")) return;
         if (inviteToCopy) {
@@ -1383,8 +1404,6 @@ private:
         const auto& incoming = *pendingDiscordInvite;
         ImGui::BeginChild("Discord room invitation", {0, 104}, card);
         ImGui::TextColored(violet, "Discord invite  %s  /  %s", incoming.code.c_str(), incoming.english ? "English" : "Japanese");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", incoming.relay.c_str());
         ImGui::BeginDisabled(busy);
         if (ImGui::Button("Join invited room") && connect(false, &incoming)) pendingDiscordInvite.reset();
         ImGui::EndDisabled();
@@ -1410,14 +1429,16 @@ private:
             ImGui::SetNextItemWidth(-1);
             ImGui::InputText("##Username", settings.name, sizeof settings.name);
             if (ImGui::IsItemDeactivatedAfterEdit()) persist();
-            ImGui::TextUnformatted("Lobby server");
-            ImGui::SetNextItemWidth(-1);
-            ImGui::InputText("##LobbyServer", settings.relay, sizeof settings.relay);
-            if (ImGui::IsItemDeactivatedAfterEdit()) persist();
+            if (ImGui::CollapsingHeader("Advanced connection settings")) {
+                if (ImGui::Checkbox("Use custom lobby server", &settings.customRelay)) persist();
+                if (settings.customRelay) {
+                    ImGui::TextUnformatted("Lobby server");
+                    ImGui::SetNextItemWidth(-1);
+                    ImGui::InputText("##LobbyServer", settings.relay, sizeof settings.relay);
+                    if (ImGui::IsItemDeactivatedAfterEdit()) persist();
+                }
+            }
             ImGui::EndDisabled();
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("Everyone must use the same server and game language.");
-            ImGui::PopStyleColor();
             ImGui::TextColored(violet, "Game language  %s", settings.english ? "English" : "Japanese");
             discordSettings();
             ImGui::EndChild();
@@ -1427,14 +1448,13 @@ private:
             ImGui::Dummy({0, 8});
             ImGui::BeginDisabled(busy);
             if (primary("Host a room", {155, 44}, true)) connect(true);
-            ImGui::TextDisabled("Create an invite code to share with friends.");
+            ImGui::TextDisabled("Copy your room code and share it with friends.");
             ImGui::Dummy({0, 4});
             ImGui::Separator();
-            ImGui::TextUnformatted("Invite code");
+            ImGui::TextUnformatted("Room code");
             ImGui::SetNextItemWidth(std::max(128.0f, ImGui::GetContentRegionAvail().x - 133.0f));
-            const bool enter = ImGui::InputTextWithHint("##RoomCode", "Enter a room code", invite, sizeof invite,
-                ImGuiInputTextFlags_EnterReturnsTrue |
-                ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank);
+            const bool enter = ImGui::InputTextWithHint("##RoomCode", "Paste the host's room code", invite, sizeof invite,
+                ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::SameLine();
             if (ImGui::Button("Join room", {121, 0}) || enter) connect(false);
             if (ImGui::Button("Paste Discord invite")) pasteDiscordInvite();
@@ -1443,9 +1463,17 @@ private:
             ImGui::EndChild();
             return;
         }
-        displayHeading(("Room " + room.code).c_str(), 32);
+        const auto shared = shareRoom();
+        const bool localTesting = !hostedRelay.running() && !roomInvite && settings.customRelay &&
+            (std::strcmp(settings.relay, "127.0.0.1") == 0 || std::strcmp(settings.relay, "localhost") == 0);
+        displayHeading("Online room", 32);
         ImGui::SameLine();
-        if (ImGui::Button("Copy invite code")) SDL_SetClipboardText(room.code.c_str());
+        ImGui::BeginDisabled(!shared && !localTesting);
+        if (ImGui::Button("Copy room code")) {
+            const auto code = shared ? shared->token() : room.code;
+            notice = SDL_SetClipboardText(code.c_str()) ? "Room code copied." : "Could not copy the room code.";
+        }
+        ImGui::EndDisabled();
         ImGui::SameLine();
         shareDiscordInvite();
         ImGui::SameLine();
@@ -1454,6 +1482,11 @@ private:
             lastChat = 0;
             return;
         }
+        if (hostedRelay.discovering()) ImGui::TextDisabled("Preparing your room code...");
+        else if (shared && shared->automatic() && !shared->publicEndpoint)
+            ImGui::TextDisabled("Local-network room code. Guests need to be on the same network.");
+        else if (hostedRelay.running() && roomPlayers() < 4 && !room.active && !room.starting && !shared)
+            ImGui::TextDisabled("No network address is available. Check your connection and host again.");
         if (pendingDiscordInvite) ImGui::TextDisabled("A Discord invite is waiting. Leave this room to review it.");
         if (!discord.joinRequester().empty()) {
             ImGui::Text("%s wants to join from Discord.", discord.joinRequester().c_str());

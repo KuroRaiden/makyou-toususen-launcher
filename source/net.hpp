@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "palettes.hpp"
+#include "nat_traversal.hpp"
 
 class Core;
 struct Member {
@@ -35,6 +36,8 @@ public:
 
     void connect(const std::string& server, const std::string& name, const std::string& code,
                  const std::string& fingerprint, const PlayerPalettes& palettes = {});
+    void connect(const RoomInvite& invite, const std::string& name, const std::string& fingerprint,
+                 const PlayerPalettes& palettes = {}, NatOptions options = {});
     void tick();
     void leave();
     void ready();
@@ -47,7 +50,25 @@ public:
     bool connected() const;
 
 private:
+    void prepare(const std::string& name, const std::string& code, const std::string& fingerprint,
+                 const PlayerPalettes& palettes);
     friend class Rollback;
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+class HostedRelay {
+public:
+    HostedRelay();
+    ~HostedRelay();
+    std::uint16_t open(NatOptions options = {});
+    void tick();
+    void close();
+    bool running() const;
+    bool discovering() const;
+    std::optional<RoomInvite> invite(std::string_view code, bool english) const;
+
+private:
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

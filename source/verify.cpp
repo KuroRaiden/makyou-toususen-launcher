@@ -118,8 +118,33 @@ int main(int argc, char** argv) {
         const bool host = codeArg == "host";
         const unsigned target = std::stoul(argv[9]);
         const auto version = romHash + sha256(fileBytes(pathFromUtf8(argv[1]), 40 * 1024 * 1024));
+        const auto fingerprint = sha256(Bytes(version.begin(), version.end()));
+        const bool codeMode = mode == "code";
+        const bool discoveryFixture = codeMode && server != "lan" && server != "internet";
+        NatOptions options;
+        if (codeMode && server == "lan") {
+            options.stun.clear();
+            options.autopunch = {};
+            options.timeout_ms = 1;
+        } else if (discoveryFixture) {
+            const auto colon = server.find(':');
+            if (colon == std::string::npos) throw std::runtime_error("Expected an IPv4 discovery fixture and port.");
+            options.autopunch = {server.substr(0, colon), static_cast<uint16_t>(std::stoul(server.substr(colon + 1)))};
+            options.stun = {options.autopunch};
+        }
+        HostedRelay hosted;
         Lobby lobby;
-        lobby.connect(server, name, host ? "" : codeArg, sha256(Bytes(version.begin(), version.end())));
+        if (codeMode && host) {
+            const auto port = hosted.open(options);
+            lobby.connect("127.0.0.1:" + std::to_string(port), name, "", fingerprint);
+        } else if (codeMode) {
+            const auto invite = RoomInvite::parse(codeArg);
+            if (!invite || !invite->automatic() || invite->english != english)
+                throw std::runtime_error("Expected a room code for the selected game language.");
+            lobby.connect(*invite, name, fingerprint, {}, options);
+        } else {
+            lobby.connect(server, name, host ? "" : codeArg, fingerprint);
+        }
         std::unique_ptr<Rollback> session;
         const auto waitUntil = Clock::now() + 70s;
         auto next = Clock::now();
@@ -128,12 +153,31 @@ int main(int argc, char** argv) {
         unsigned frame = 0, directs = 0;
         uint32_t result = 0;
         while (Clock::now() < waitUntil) {
+            hosted.tick();
             lobby.tick();
             const auto& room = lobby.view();
             if (!lobby.connected()) throw std::runtime_error(lobby.message());
             if (room.self >= 0) {
                 if (!announced) {
-                    std::printf("ROOM %s %s\n", room.code.c_str(), name.c_str());
+                    auto code = room.code;
+                    if (codeMode && host) {
+                        if (hosted.discovering()) {
+                            SDL_Delay(1);
+                            continue;
+                        }
+                        auto invite = hosted.invite(room.code, english);
+                        if (!invite || (discoveryFixture && !invite->publicEndpoint))
+                            throw std::runtime_error("Could not generate an automatic room code.");
+                        if (discoveryFixture) invite->localAddresses.clear();
+                        code = invite->token();
+                        const auto decoded = RoomInvite::parse(code);
+                        if (!decoded || decoded->token() != code || decoded->code != room.code || decoded->english != english)
+                            throw std::runtime_error("Automatic room code lost its room details.");
+                        auto damaged = code;
+                        damaged[8] = damaged[8] == 'A' ? 'B' : 'A';
+                        if (RoomInvite::parse(damaged)) throw std::runtime_error("A damaged room code was accepted.");
+                    }
+                    std::printf("ROOM %s %s\n", code.c_str(), name.c_str());
                     std::fflush(stdout);
                     lobby.say("Ready from " + name);
                     lobby.setPalettes(samplePalettes(room.self));
@@ -194,6 +238,7 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
         std::this_thread::sleep_for(250ms);
         lobby.leave();
+        hosted.tick();
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

@@ -1,19 +1,9 @@
 #pragma once
 
+#include "room_code.hpp"
 #include <optional>
 #include <string>
 #include <string_view>
-
-struct RoomInvite {
-    std::string relay;
-    std::string code;
-    bool english = false;
-
-    static std::optional<RoomInvite> make(std::string_view relay, std::string_view code, bool english);
-    static std::optional<RoomInvite> parse(std::string_view text);
-    std::string token() const;
-    std::string chatMessage() const;
-};
 
 class DiscordPresence {
 public:

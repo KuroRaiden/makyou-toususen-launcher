@@ -50,13 +50,12 @@ the shared colors on that player's fighter during the match.
 
 PLAY ONLINE
 
-1. Everyone selects the same language and uses the same launcher package,
-   original ROM, and, for English, IPS patch. Restart a running relay with
-   the executable in this package to support button-specific palettes.
-2. Open Online rooms and enter a unique username. Set Lobby server to the
-   same server as the rest of your group.
-3. One player selects Host a room and shares Copy invite code. Everyone
-   else enters that code and selects Join room.
+1. Everyone uses the same launcher package, original ROM, and, for an
+   English room, the English IPS patch. The host chooses the game language.
+2. Open Online rooms and enter a unique username. One player selects
+   Host a room, waits for the code, and selects Copy room code.
+3. Everyone else pastes the full code into Room code and selects Join room.
+   Keep the room open while friends join. Each new room gets a new code.
 4. Each player selects Ready. The host selects Start match with two to four
    players ready. Each online client supplies one player's inputs using
    Controller 1 or the player 1 keyboard controls.
@@ -69,34 +68,33 @@ The host can start another match after everyone is ready again.
 
 DISCORD INVITES
 
-With a room open on a reachable relay, click Invite via Discord and then
+With a room open, click Invite via Discord and then
 Copy Discord invite. Paste it into a Discord DM or channel. Your friend
 copies the message, opens Online rooms in Makyou, selects Paste Discord
-invite, and confirms Join invited room. The invite supplies the room code,
-relay, and language.
+invite, and confirms Join invited room.
 
 For Discord's built-in game invites, open Discord settings in Online
 rooms and enter the same Makyou Discord Application ID on each PC. Keep the
 Discord desktop client and the launcher open, then use Discord's game
 invite option. Makyou shows a confirmation before joining the room.
 
-LOBBY SERVER
+CONNECTION OPTIONS
 
-For testing multiple copies on one PC, leave Lobby server set to 127.0.0.1.
-Host a room starts a loopback relay for you. Give each copy a different name.
+The launcher uses STUN and AutoPunch to help guests reach a room hosted
+from the launcher. Room codes also work on a shared LAN or VPN. If a room
+shows that its code is ready for LAN or VPN play, join the same LAN or VPN
+as the host. For multiple copies on one PC, use a different username in
+each copy and join with the full room code.
 
-For LAN or Internet play, run Makyou Relay.exe on a machine reachable by
-everyone on IPv4 UDP port 27860. The relay operator can change the port with
---port. Each player enters that server's hostname or address once. If you
-choose a custom port, use hostname:port. Room invites use codes, so the room
-host's address never has to be typed by other players.
+If your networks block direct connections, you can run the included
+Makyou Relay.exe on a machine reachable by all players on IPv4 UDP port
+27860. The relay operator can change the port with --port. In Online rooms,
+open Advanced connection settings, select Use custom lobby server, and
+enter the same server on each launcher. Include the port if it differs
+from 27860. Use the relay from the same launcher package.
 
-The launcher includes a native implementation of the Autopunch UDP
-rendezvous protocol. It tries direct peer connections and forwards game
-packets through the lobby server when direct routes are unavailable.
-Use a relay you trust. Chat and lobby traffic are plain UDP, and direct
-peer connections expose network addresses to the players in your room.
-The package includes the server executable.
+Chat and lobby traffic use plain UDP. Direct peer connections expose
+network addresses to the players in your room.
 
 FILES
 

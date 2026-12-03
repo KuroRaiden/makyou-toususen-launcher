@@ -64,6 +64,11 @@ The controller database is SDL_GameControllerDB revision
 e0e7f132d331019eea12ca1a9c4172f15de2fc22.
 https://github.com/mdqinc/SDL_GameControllerDB/tree/e0e7f132d331019eea12ca1a9c4172f15de2fc22
 
+Automatic room codes use STUN and the public Autopunch rendezvous service
+on the same UDP socket as the hosted room. The implementation follows the
+Gundam Seed Destiny Battle Assault PC Port's native NAT traversal.
+https://github.com/KuroRaiden/Gundam-Seed-Destiny-Battle-Assault-PC-Port
+
 Autopunch rendezvous protocol reference
 https://github.com/delthas/autopunch/tree/db0b962a8bed74179997e755e851f99e885a10d1
 

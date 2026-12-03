@@ -16,9 +16,9 @@ find_package(SDL3 CONFIG REQUIRED PATHS "${MAKYOU_SDL}/cmake" NO_DEFAULT_PATH)
 add_subdirectory("${MAKYOU_GEKKO}/GekkoLib" gekko)
 set_property(TARGET GekkoNet PROPERTY MSVC_RUNTIME_LIBRARY "${CMAKE_MSVC_RUNTIME_LIBRARY}")
 
-add_library(makyou_game STATIC core.cpp net.cpp)
+add_library(makyou_game STATIC core.cpp net.cpp room_code.cpp nat_traversal.cpp)
 target_include_directories(makyou_game PUBLIC "${MAKYOU_GENESIS}/libretro/libretro-common/include")
-target_link_libraries(makyou_game PUBLIC SDL3::SDL3 GekkoNet bcrypt ws2_32)
+target_link_libraries(makyou_game PUBLIC SDL3::SDL3 GekkoNet bcrypt ws2_32 iphlpapi)
 target_compile_definitions(makyou_game PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 
 add_library(MakyouUi STATIC
