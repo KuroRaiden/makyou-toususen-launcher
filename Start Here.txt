@@ -67,6 +67,19 @@ PLAY ONLINE
 If a player closes their online game, everyone returns to the same room.
 The host can start another match after everyone is ready again.
 
+DISCORD INVITES
+
+With a room open on a reachable relay, click Invite via Discord and then
+Copy Discord invite. Paste it into a Discord DM or channel. Your friend
+copies the message, opens Online rooms in Makyou, selects Paste Discord
+invite, and confirms Join invited room. The invite supplies the room code,
+relay, and language.
+
+For Discord's built-in game invites, open Discord settings in Online
+rooms and enter the same Makyou Discord Application ID on each PC. Keep the
+Discord desktop client and the launcher open, then use Discord's game
+invite option. Makyou shows a confirmation before joining the room.
+
 LOBBY SERVER
 
 For testing multiple copies on one PC, leave Lobby server set to 127.0.0.1.

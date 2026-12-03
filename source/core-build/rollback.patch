@@ -155,7 +155,7 @@
  /******************************************************************************************/
 --- a/core/vdp_render.c
 +++ b/core/vdp_render.c
-@@ -583,6 +583,138 @@
+@@ -583,6 +583,179 @@
  /* Background & Sprite line buffers */
  static uint8 linebuf[2][0x200];
  
@@ -196,10 +196,40 @@
 +{
 +  const unsigned int base = 0x8400 + slot * 0x400;
 +  *player = makyou_ram_word(base + 0x76) >> 8;
++  /* The high byte selects the sprite's pattern slot. The adjacent byte
++   * changes as the fighter moves, attacks, and takes hits. */
 +  if (makyou_ram_word(base) != 1 || makyou_ram_word(base + 2) != 0x2668 ||
-+      makyou_ram_word(base + 0x70) != slot * 0x400)
++      (makyou_ram_word(base + 0x70) >> 8) != slot * 4)
 +    return 0;
 +  return (makyou_ram_word(base + 0x1c) << 16) | makyou_ram_word(base + 0x1e);
++}
++
++static int makyou_is_round_announcement(unsigned int name, unsigned int size, unsigned int attr)
++{
++  /* Larger moves can use the end of the same pattern page as the round
++   * announcement. Match the actual 16 x 16 glyph against the loaded ROM.
++   * The bundled English patch stores its glyphs in a separate table. */
++  static const struct { unsigned int start, count; } graphics[] =
++  {
++    {0x25d260, 6},
++    {0x2e4fe0, 4}
++  };
++  const unsigned int first_text_pattern = 92;
++  const unsigned int tile = name & 127;
++  unsigned int i, glyph, offset;
++  if (tile < first_text_pattern || (tile & 3) || size != 5 || (attr & 0x6000) != 0x6000)
++    return 0;
++  offset = (tile - first_text_pattern) * 32;
++  for (i = 0; i < sizeof(graphics) / sizeof(graphics[0]); ++i)
++  {
++    for (glyph = 0; glyph < graphics[i].count; ++glyph)
++    {
++      const unsigned int source = graphics[i].start + glyph * 36 * 32 + offset;
++      if (source + 4 * 32 <= cart.romsize && !memcmp(vram + name * 32, cart.rom + source, 4 * 32))
++        return 1;
++    }
++  }
++  return 0;
 +}
 +
 +/* Copy only P1's live fighter patterns from the preview session's sprite
@@ -223,7 +253,8 @@
 +    unsigned int name;
 +    memcpy(data, vram + address, sizeof(data));
 +    name = data[2] & 0x7ff;
-+    if (name >= tile && name < tile + 92)
++    if (name >= tile && name < tile + 128 &&
++        !makyou_is_round_announcement(name, (data[1] >> 8) & 15, data[2]))
 +    {
 +      const int x = (data[3] & 511) - 128, y = (data[0] & 511) - 128;
 +      const int w = (((data[1] >> 10) & 3) + 1) * 8, h = (((data[1] >> 8) & 3) + 1) * 8;
@@ -253,8 +284,17 @@
 +      {
 +        const int sx = pieces[i].attr & 0x800 ? pieces[i].w - 1 - x : x;
 +        const unsigned int pattern = (pieces[i].attr & 0x7ff) + (sx / 8) * (pieces[i].h / 8) + sy / 8;
-+        const uint8 shade = bg_pattern_cache[(pattern << 6) + (sy & 7) * 8 + (sx & 7)] & 15;
-+        uint8 *dest = pixels + (pieces[i].y + y - top) * *width + pieces[i].x + x - left;
++        const unsigned int pixel = sx & 7;
++        unsigned int column = pixel >> 1;
++        uint8 packed, shade, *dest;
++#ifdef LSB_FIRST
++        column ^= 1;
++#endif
++        /* The SAT and patterns must come from the same VRAM state. The
++         * scanline cache can still hold tiles from before the last DMA. */
++        packed = vram[(pattern << 5) | ((sy & 7) << 2) | column];
++        shade = (packed >> ((pixel & 1) ? 0 : 4)) & 15;
++        dest = pixels + (pieces[i].y + y - top) * *width + (pieces[i].x + x - left);
 +        if (!*dest) *dest = shade;
 +      }
 +    }
@@ -283,18 +323,19 @@
 +    memset(makyou_line_colors, 0, sizeof(makyou_line_colors));
 +}
 +
-+static const uint16 *makyou_tile_palette(unsigned int name)
++static const uint16 *makyou_sprite_palette(unsigned int name, unsigned int size, unsigned int attr)
 +{
-+  /* The final 36 patterns in each block can carry round-announcement text. */
-+  if (!makyou_color_line || name < 512 || name >= 1024 || (name & 127) >= 92)
++  const uint16 *colors;
++  if (!makyou_color_line || name < 512 || name >= 1024)
 +    return NULL;
-+  return makyou_fighter_palettes[(name - 512) >> 7];
++  colors = makyou_fighter_palettes[(name - 512) >> 7];
++  return colors && !makyou_is_round_announcement(name, size, attr) ? colors : NULL;
 +}
 +
  /* Sprite limit flag */
  static uint8 spr_ovr;
  
-@@ -1587,6 +1719,9 @@
+@@ -1587,6 +1760,9 @@
      DRAW_COLUMN(atbuf, v_line)
    }
  
@@ -304,7 +345,7 @@
    if (w == (line >= a))
    {
      /* Window takes up entire line */
-@@ -1762,6 +1897,9 @@
+@@ -1762,6 +1938,9 @@
      atbuf = nt[index & pf_col_mask];
      DRAW_COLUMN(atbuf, v_line)
    }
@@ -314,7 +355,7 @@
  
    if (w == (line >= a))
    {
-@@ -3825,6 +3963,7 @@
+@@ -3825,6 +4004,7 @@
    uint8 *src, *s, *lb;
    uint32 temp, v_line;
    uint32 attr, name, atex;
@@ -322,15 +363,15 @@
  
    /* Sprite list for current line */
    object_info_t *object_info = obj_info[line];
-@@ -3874,6 +4013,7 @@
+@@ -3874,6 +4054,7 @@
  
        /* Pattern name base */
        name = attr & 0x07FF;
-+      custom = makyou_tile_palette(name);
++      custom = makyou_sprite_palette(name, temp, attr);
  
        /* Mask vflip/hflip */
        attr &= 0x1800;
-@@ -3902,7 +4042,27 @@
+@@ -3902,7 +4083,27 @@
        {
          temp = attr | ((name + s[column]) & 0x07FF);
          src = &bg_pattern_cache[(temp << 6) | (v_line)];
@@ -359,7 +400,7 @@
        }
      }
  
-@@ -4875,7 +5035,11 @@
+@@ -4875,7 +5076,11 @@
      render_bg(line);
  
      /* Render sprite layer */
@@ -372,7 +413,7 @@
  
      /* Left-most column blanking */
      if (reg[0] & 0x20)
-@@ -4918,6 +5082,7 @@
+@@ -4918,6 +5123,7 @@
  
    /* Pixel color remapping */
    remap_line(line);
@@ -380,7 +421,7 @@
  }
  
  void blank_line(int line, int offset, int width)
-@@ -4967,10 +5132,21 @@
+@@ -4967,10 +5173,21 @@
  #else
      /* Convert VDP pixel data to output pixel format */
      PIXEL_OUT_T *dst = ((PIXEL_OUT_T *)&bitmap.data[(line * bitmap.pitch)]);

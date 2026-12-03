@@ -20,6 +20,7 @@ struct RoomView {
     std::array<Member, 4> players;
     std::string code;
     bool active = false;
+    bool starting = false;
     int self = -1;
     uint32_t match = 0;
     std::vector<ChatLine> chat;

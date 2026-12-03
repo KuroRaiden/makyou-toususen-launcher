@@ -23,6 +23,21 @@ cmake --build build --config Release
 Copy the two Release executables alongside the packaged SDL3.dll,
 gamecontrollerdb.txt, and genesis_plus_gx_libretro.dll.
 
+Discord game invites use Discord RPC v3.4.0 and RapidJSON v1.1.0. To enable
+native invites, extract both source archives and add these arguments to
+the configure command. The portable build links Discord RPC statically.
+Copy and paste Discord invites are available in either build.
+
+-DMAKYOU_DISCORD_RPC="<Discord RPC source root>" -DMAKYOU_RAPIDJSON="<RapidJSON source root>"
+
+https://github.com/discord/discord-rpc/tree/v3.4.0
+https://github.com/Tencent/rapidjson/tree/v1.1.0
+
+The linked BlobbyDev project demonstrates Discord's desktop IPC. It
+publishes a fixed activity. The launcher publishes its current lobby and
+handles incoming room invitations through the native library.
+https://github.com/BlobbyDev/Discord-Rich-Presence
+
 The packaged Genesis Plus GX DLL is built from the source in
 Genesis Plus GX source.zip in the package root. It uses the upstream
 libretro core with a local addition to preserve same-process snapshots of
@@ -43,7 +58,7 @@ cmake -S source/core-build -B core-build -G "Visual Studio 17 2022" -A x64 -DGEN
 cmake --build core-build --config Release
 
 The packaged DLL SHA-256 is
-c95c231c2db97a4d286ac833aae4bd95fe637c9c18dbfaad7d1998c8f8a8023d.
+bc92dd0a02b8b4523fc5ca5072f760ffd7e6cbbdc32469fbd63c56e66841be8a.
 
 The controller database is SDL_GameControllerDB revision
 e0e7f132d331019eea12ca1a9c4172f15de2fc22.

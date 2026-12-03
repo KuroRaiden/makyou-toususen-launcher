@@ -603,6 +603,7 @@ struct Lobby::Impl {
             view.match = match;
             view.active = true;
         }
+        view.starting = running && !view.active;
         chatAck = std::max(chatAck, oldest - 1);
         std::erase_if(pendingChat, [&](const auto& line) { return line.first <= chatAck; });
         drainChat();

@@ -10,6 +10,12 @@ A Windows x64 launcher for Yu Yu Hakusho: Makyou Toitsusen using the Genesis Plu
 
 The launcher supports four-player local and online matches, invite codes, and match chat. Remap gameplay actions under **Controls**. Under **Palettes**, edit each fighter's A / Start, B, and C colors and see changes in Preview 1–3. Online players share the palettes saved under Controller 1.
 
+## Send an invite in Discord
+
+Open a room on a relay your friends can reach. Select **Invite via Discord**, then **Copy Discord invite**, and paste it into Discord. Your friend copies the message, selects **Paste Discord invite** in Makyou's **Online rooms**, and confirms the room. The invite supplies the relay, room code, and game language.
+
+To use Discord's native game invites, enter the same Makyou **Application ID** in **Discord settings** on each launcher. Keep Discord desktop and Makyou open. When the room has an open seat, send a game invite from Discord. The recipient reviews and joins the room in Makyou.
+
 The portable folder contains the Windows executables, runtime DLLs, controller database, launcher assets, and optional English IPS. Settings are saved in that folder. Supply your own ROM.
 
 ## English translation

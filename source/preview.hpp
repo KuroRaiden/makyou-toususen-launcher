@@ -33,6 +33,7 @@ public:
             if (target < 0) {
                 target = fighter;
                 elapsed = 0;
+                previous = {};
                 stage = select.empty() ? Stage::Menu : Stage::Fight;
                 if (stage == Stage::Fight && !core.choosePreviewFighter(fighters[target])) failFighter();
             }
@@ -72,6 +73,9 @@ private:
     static bool usable(const FighterSprite& sprite) {
         return std::ranges::count_if(sprite.pixels, [](auto pixel) { return pixel >= 6; }) >= 32;
     }
+    bool stable(const FighterSprite& candidate) const {
+        return usable(candidate) && candidate.width == previous.width && candidate.pixels == previous.pixels;
+    }
     void failFighter() {
         missing[target] = true;
         roster[target] = {};
@@ -109,16 +113,19 @@ private:
                 elapsed = 0;
             }
             break;
-        case Stage::Fight:
-            if (elapsed == 778) {
-                poses[0] = core.captureFighter(fighter);
-                if (!usable(poses[0])) failFighter();
-                else if (!save(core, idle)) failed = true;
+        case Stage::Fight: {
+            if (elapsed < 778) break;
+            auto candidate = core.captureFighter(fighter);
+            if (stable(candidate)) {
+                poses[0] = std::move(candidate);
+                if (!save(core, idle)) failed = true;
                 stage = Stage::Attack;
                 elapsed = 0;
                 previous = {};
-            }
+            } else if (elapsed == 810) failFighter();
+            else previous = std::move(candidate);
             break;
+        }
         case Stage::Attack:
         case Stage::Run: {
             // Use a native strong attack and forward dash. Wait for the two
@@ -126,8 +133,7 @@ private:
             const size_t pose = stage == Stage::Attack ? 1 : 2;
             if (elapsed < (pose == 1 ? 10u : 6u)) break;
             auto candidate = core.captureFighter(fighter);
-            if (usable(candidate) && candidate.width == previous.width && candidate.pixels == previous.pixels &&
-                candidate.pixels != poses[0].pixels &&
+            if (stable(candidate) && candidate.pixels != poses[0].pixels &&
                 (pose == 1 || candidate.pixels != poses[1].pixels)) {
                 poses[pose] = std::move(candidate);
                 if (pose == 1) {
